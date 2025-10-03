@@ -1,0 +1,149 @@
+services:
+  # Nginx Web 服务器 (保持不变，服务名仍为 'nginx')
+  nginx:
+    image: nginx:stable-alpine
+    container_name: my_nginx
+    platform: linux/amd64
+    # 映射主机的 80 端口
+    ports:
+      - "80:80"  
+    volumes:
+      # 挂载所有站点代码
+      - ./app:/var/www/html
+      # 挂载 Nginx 配置文件 (需要更新配置以支持 PHP 8.0)
+      - ./config/nginx:/etc/nginx/conf.d
+    # Nginx 可以连接任何 PHP-FPM 服务
+    depends_on:
+      - php73 # 👈 添加依赖
+      - php74
+      - php83
+      - redis # 👈 添加依赖
+      - mongo # 👈 添加依赖
+    networks:
+      - app-network
+
+  # -------------------- PHP 7.3 FPM 服务 --------------------
+  php73:
+    build: 
+      context: .
+      dockerfile: Dockerfile.php73 # 👈 使用新的 Dockerfile
+    container_name: my_php73
+    platform: linux/amd64 # 确保 M2 兼容性
+    volumes:
+      - ./app:/var/www/html
+    depends_on:
+      - redis
+      - mongo
+    networks:
+      - app-network
+
+  # -------------------- PHP 7.4 FPM 服务 --------------------
+  php74:
+    # image: php:7.4-fpm-alpine
+    build: 
+      context: .
+      dockerfile: Dockerfile.php74
+    container_name: my_php74
+    platform: linux/amd64
+    # 假设需要安装扩展，例如 pdo_mysql
+    # 生产环境中建议使用自定义 Dockerfile
+    volumes:
+      - ./app:/var/www/html
+    depends_on:
+      - redis # 👈 添加依赖
+      - mongo # 👈 添加依赖
+    networks:
+      - app-network
+
+  # -------------------- 新增：PHP 8.0 FPM 服务 --------------------
+  php83:
+    # image: php:8.0-fpm-alpine
+    build: 
+      context: .
+      dockerfile: Dockerfile.php83
+    container_name: my_php83
+    platform: linux/amd64
+    # 假设需要安装扩展，例如 pdo_mysql
+    # RUN docker-php-ext-install pdo_mysql
+    volumes:
+      - ./app:/var/www/html
+    networks:
+      - app-network
+    depends_on:
+      - redis # 👈 添加依赖
+      - mongo # 👈 添加依赖
+
+  # -------------------- MySQL 8.0 服务 --------------------
+  db8:
+    image: mysql:8.0
+    container_name: my_mysql8
+    platform: linux/amd64
+    ports:
+      # MySQL 8.0 使用默认的 3306 端口
+      - "3386:3306" 
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: my_database8
+    volumes:
+      - db8_data:/var/lib/mysql
+    networks:
+      - app-network
+
+  # -------------------- 新增：MySQL 5.7 服务 --------------------
+  db57:
+    image: mysql:5.7
+    container_name: my_mysql57
+    platform: linux/amd64
+    ports:
+      # ⚠️ 关键：MySQL 5.7 使用 3307 端口，避免与 3306 冲突
+      - "3356:3306" 
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: my_database57
+    volumes:
+      - db57_data:/var/lib/mysql
+    networks:
+      - app-network
+
+  # -------------------- 新增：Redis 服务 --------------------
+  redis:
+    image: redis:alpine
+    container_name: my_redis
+    platform: linux/amd64
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data # 持久化
+    networks:
+      - app-network
+
+  # -------------------- 新增：MongoDB 服务 --------------------
+  mongo:
+    image: mongo:4.0 # 推荐使用较新稳定版本
+    container_name: my_mongo
+    platform: linux/amd64
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: user
+      MONGO_INITDB_ROOT_PASSWORD: password
+    volumes:
+      - mongo_data:/data/db # 持久化
+    networks:
+      - app-network
+
+# 定义 Docker 网络
+networks:
+  app-network:
+    driver: bridge
+
+# 定义数据卷 (Volume)
+volumes:
+  db8_data:  # MySQL 8.0 的数据卷
+    driver: local
+  db57_data: # MySQL 5.7 的数据卷
+    driver: local
+  redis_data: # 👈 添加 Redis 数据卷
+    driver: local
+  mongo_data: # 👈 添加 MongoDB 数据卷
+    driver: local

@@ -1,0 +1,75 @@
+# Dockerfile.php73
+
+FROM php:7.3-fpm-alpine
+
+# =======================================================
+# 步骤 1: 安装编译工具和系统依赖
+# -------------------------------------------------------
+RUN set -xe; \
+    # 1. 安装所有系统依赖和编译工具
+    apk add --no-cache \
+        build-base \
+        autoconf \
+        linux-headers \
+        mysql-client \
+        zlib-dev \
+        libxml2-dev \
+        mongodb-tools \
+        git \
+        libpng-dev \
+        libjpeg-turbo-dev \
+        freetype-dev \
+        # ⚠️ 关键：Intl 需要的 ICU 库，必须安装 ICU 而不是只安装 icu-dev
+        icu \ 
+        icu-dev \
+        libstdc++; \
+    \
+    # 2. 安装简单的核心扩展
+    docker-php-ext-install pdo pdo_mysql mysqli opcache bcmath soap; \
+    \
+    # 3. ⚠️ 修正 GD：分开配置和安装，并明确依赖
+    # 注意：PHP 7.3 需要指定 freetype-dir
+    docker-php-ext-configure gd \
+        --with-freetype-dir=/usr/include/ \
+        --with-jpeg-dir=/usr/include/ \
+    ; \
+    docker-php-ext-install -j$(nproc) gd; \
+    \
+    # 4. 修正 Intl：单独安装
+    docker-php-ext-install intl
+
+# =======================================================
+# 步骤 2: 安装 PECL 扩展
+# -------------------------------------------------------
+
+# 1. 安装 Redis
+# Redis 最新版本通常兼容 7.3
+RUN pecl install redis-5.3.7  \
+    && docker-php-ext-enable redis
+
+# 2. 安装 MongoDB
+# ⚠️ 关键修正：兼容 PHP 7.3 的 MongoDB 版本通常是 1.15.x 或 1.16.x
+RUN pecl install mongodb-1.15.1 \
+    && docker-php-ext-enable mongodb
+
+# 3. 安装 Xdebug
+# ⚠️ 关键修正：兼容 PHP 7.3 的 Xdebug 2.x 版本
+RUN pecl install xdebug-2.9.8 
+    
+# =======================================================
+# 步骤 3: Xdebug 配置 (使用 Xdebug 2 语法)
+# -------------------------------------------------------
+# Xdebug 2 语法适用于 PHP 7.3 和 7.4
+RUN echo "zend_extension=$(find /usr/local/lib/php/extensions/ -name xdebug.so)" > /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini \
+    && echo "xdebug.remote_enable=1" >> /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini \
+    && echo "xdebug.remote_autostart=1" >> /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini \
+    && echo "xdebug.remote_port=9003" >> /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini \
+    && echo "xdebug.remote_host=host.docker.internal" >> /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini \
+    && echo "xdebug.idekey=VSCODE" >> /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini
+
+# =======================================================
+# 步骤 4: 清理（减小镜像大小）
+# -------------------------------------------------------
+# 移除编译工具和头文件
+RUN apk del build-base linux-headers autoconf \
+    && rm -rf /tmp/* /var/cache/apk/*
