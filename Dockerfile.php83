@@ -1,64 +1,55 @@
-# Dockerfile.php81
-
 FROM php:8.3-fpm-alpine
 
 # =======================================================
-# 步骤 1: 安装编译工具和系统依赖
+# 步骤 1: 安装依赖并编译扩展
 # -------------------------------------------------------
-# ⚠️ 确保安装所有必需的工具和头文件
 RUN set -xe; \
-    # 1. 安装所有系统依赖和编译工具
+    \
+    # 1. 永久安装所有运行时依赖和核心工具 (解决 libpng16.so.16 和 libicuio.so.76 缺失的问题)
+    # 这些是 GD 和 INTL 扩展在运行时所必需的底层库，它们不会在最后被移除。
     apk add --no-cache \
+        mysql-client \
+        mongodb-tools \
+        git \
+        libstdc++ \
+        # 运行时 GD 依赖
+        libpng \
+        libjpeg-turbo \
+        freetype \
+        # 运行时 INTL 依赖 (ICU)
+        icu; \
+    \
+    # 2. 临时安装编译工具和头文件 (-dev 包)
+    # 这些只用于编译，安装到 .build-deps 虚拟包中，最后会被移除。
+    apk add --no-cache --virtual .build-deps \
         build-base \
         autoconf \
         linux-headers \
-        mysql-client \
         zlib-dev \
         libxml2-dev \
-        mongodb-tools \
-        git \
         libpng-dev \
         libjpeg-turbo-dev \
         freetype-dev \
-        # ⚠️ 关键修正：Intl 需要的 ICU 库，必须安装 ICU
-        icu \ 
-        icu-dev \
-        libstdc++; \
+        icu-dev; \
     \
-    # 2. 安装简单的核心扩展
+    # 3. 安装核心扩展
     docker-php-ext-install pdo pdo_mysql mysqli opcache bcmath soap intl; \
     \
-    # 3. 修正 GD：现代 PHP 版本使用简化配置
-    # 注意：在 PHP 8.x 上，我们使用 --with-freetype 和 --with-jpeg 简化配置
+    # 4. GD 扩展安装：配置并安装
     docker-php-ext-configure gd --with-freetype --with-jpeg; \
+    docker-php-ext-install -j$(nproc) gd; \
     \
-    # 4. 正式安装 GD
-    docker-php-ext-install -j$(nproc) gd
+    # 5. PECL 扩展安装 (Redis, MongoDB, Xdebug)
+    pecl install redis \
+    && docker-php-ext-enable redis; \
+    \
+    pecl install mongodb \
+    && docker-php-ext-enable mongodb; \
+    \
+    pecl install xdebug
 
 # =======================================================
-# 步骤 2: 安装核心和 PECL 扩展
-# -------------------------------------------------------
-
-# 核心扩展：直接安装
-RUN docker-php-ext-install pdo pdo_mysql mysqli opcache
-
-# PECL 扩展：需要编译
-
-# 1. 安装 Redis
-RUN pecl install redis \
-    && docker-php-ext-enable redis
-
-# 2. 安装 MongoDB
-# ⚠️ 注意：如果 MongoDB 安装失败，会导致后续步骤中断
-RUN pecl install mongodb \
-    && docker-php-ext-enable mongodb
-
-# 3. 安装 Xdebug
-# PHP 8.0 默认使用 Xdebug 3
-RUN pecl install xdebug
-
-# =======================================================
-# 步骤 3: Xdebug 配置 (使用 Xdebug 3 语法)
+# 步骤 2: Xdebug 配置 (保持不变)
 # -------------------------------------------------------
 RUN echo "zend_extension=$(find /usr/local/lib/php/extensions/ -name xdebug.so)" > /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini \
     && echo "xdebug.mode=debug" >> /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini \
@@ -68,9 +59,9 @@ RUN echo "zend_extension=$(find /usr/local/lib/php/extensions/ -name xdebug.so)"
     && echo "xdebug.idekey=VSCODE" >> /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini
 
 # =======================================================
-# 步骤 4: 清理（减小镜像大小）
+# 步骤 3: 清理（减小镜像大小）
 # -------------------------------------------------------
-# ⚠️ 编译完成后，移除编译工具和头文件
-# 移除所有 dev 包和 build-base
-RUN apk del build-base linux-headers autoconf libpng-dev libjpeg-turbo-dev freetype-dev icu-dev \
+# 只移除临时的 .build-deps 虚拟包。
+# 步骤 1 中安装的运行时库 (libpng, icu, freetype, libjpeg-turbo) 会被保留。
+RUN apk del .build-deps \
     && rm -rf /tmp/* /var/cache/apk/*
